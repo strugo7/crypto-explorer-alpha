@@ -1,6 +1,6 @@
 # Crypto Explorer
 
-An interactive cryptography course in Hebrew and English. Explore the OSI model, four network scenarios, 11 lessons, two reviews, and eight practice labs.
+An interactive cryptography course in Hebrew and English. Explore the OSI model, four animated network scenarios, 11 lessons, two reviews, and eight practice labs. Follow packets through an isometric network, change playback speed, or switch to the sequence view without leaving the current step.
 
 The public-key simulator lets you edit Diffie–Hellman exponents, compare both parties’ shared secrets, and follow modular exponentiation one bit at a time. A separate RSA example demonstrates encrypting a number with a public key and recovering it with the private key.
 

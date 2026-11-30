@@ -2,6 +2,7 @@ import { bilingual as b, fieldsForLayer, layers, scenarios } from './network.mjs
 import { lessons, recaps } from './course.mjs';
 import { labs } from './labs.mjs';
 import { labels, guidedDemos } from './ui.mjs';
+import { connectNetworkScene, networkScene } from './network-scene.mjs';
 import { keyExample, keyFeedback, keySimulatorIntro, keySimulatorTitle, renderKeySimulator } from './key-simulator.mjs';
 import { sha256, encrypt, decrypt, sign, verify, hex, flipFirstByte } from './crypto.mjs';
 
@@ -21,7 +22,11 @@ let currentUrl = location.href;
 let activeField = 0;
 let networkView = 'network';
 let mobileMapOpen = false;
-let timer;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const stepDuration = 1720;
+const playbackRates = [0.5, 1, 1.5, 2];
+const playback = { progress: 0, frame: null, auto: false, rate: 1, previousTime: null };
+let paintNetwork;
 let answers = readAnswers();
 
 const symbols = {
@@ -34,19 +39,13 @@ const symbols = {
   reset: '<path d="M4 11a8 8 0 1 1 2 7M4 5v6h6"/>',
   play: '<path d="m9 5 11 7-11 7Z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M9 5v14m6-14v14" stroke-width="2.5"/>',
-  laptop: '<path d="M14 16h36a3 3 0 0 1 3 3v22H11V19a3 3 0 0 1 3-3Z"/><path d="M11 41 5 48h54l-6-7M18 22h28v13H18Zm8 5 3 2-3 2m7 0h5M26 48h12"/>',
-  internet: '<circle cx="32" cy="31" r="19"/><path d="M13 31h38M32 12c-12 11-12 27 0 38m0-38c12 11 12 27 0 38M17 21h30M17 41h30"/>',
-  server: '<rect x="14" y="13" width="36" height="12" rx="3"/><rect x="14" y="25" width="36" height="12" rx="3"/><rect x="14" y="37" width="36" height="12" rx="3"/><path d="M21 19h3m4 0h3m-10 12h3m4 0h3m-10 12h3m4 0h3"/>',
-  device: '<rect x="20" y="8" width="24" height="47" rx="5"/><path d="M20 17h24M20 45h24m-15 5h6m-10-17 5 4 9-12"/>',
-  gateway: '<rect x="9" y="21" width="46" height="23" rx="5"/><path d="M18 27v-7m28 7v-7M16 36h5m5 0h5m5 0h5m5 0h3"/>',
-  reader: '<path d="M7 32s9-14 25-14 25 14 25 14-9 14-25 14S7 32 7 32Z"/><circle cx="32" cy="32" r="7"/>',
   lock: '<rect x="6" y="11" width="12" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   brackets: '<path d="M8 5H4v14h4m8-14h4v14h-4m-4-11-2 8"/>',
   check: '<path d="m5 12 4 4 10-10"/>',
 };
 
-function icon(name, className = '', large = false) {
-  return `<svg class="icon ${className}" viewBox="0 0 ${large ? '64 64' : '24 24'}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${large ? '1.7' : '1.6'}" stroke-linecap="round" stroke-linejoin="round">${symbols[name]}</svg>`;
+function icon(name, className = '') {
+  return `<svg class="icon ${className}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${symbols[name]}</svg>`;
 }
 
 const tr = (value) => value[language];
@@ -181,30 +180,14 @@ function layerList(layer) {
   </aside>`;
 }
 
-const nodeIcons = {
-  tls: ['laptop', 'internet', 'server'],
-  e2ee: ['device', 'server', 'device'],
-  ipsec: ['gateway', 'internet', 'gateway'],
-  link: ['gateway', 'reader', 'gateway'],
-};
-
 function packetCallout(step, field) {
   return `<div class="packet-callout"><span class="state-dot ${step.state}"></span><bdi>${step.packet}</bdi><span class="callout-status">${l(step.state)}</span><bdi class="callout-field">${field.label}</bdi></div>`;
 }
 
 function networkDiagram(scenario, step, field) {
-  const icons = nodeIcons[scenario.id];
-  return `<div class="diagram" data-state="${step.state}" data-direction="${step.direction}" data-field-state="${field.status}" ${playing() ? 'data-playing="true"' : ''}>
-    <div class="diagram-inner">
-      <div class="scope-line"><span>${icon('lock')}${l('boundary')}</span></div>
-      <div class="flow" aria-hidden="true" dir="ltr"><span class="flow-packet"></span></div>
-      <div class="node-list" dir="ltr">
-        ${scenario.nodes.map((name, index) => `<div class="diagram-node">
-          <div class="node-device">${icon(icons[index], '', true)}</div>
-          <span class="node-label" dir="auto">${t(name)}</span>
-        </div>`).join('')}
-      </div>
-    </div>
+  return `<div class="diagram" data-state="${step.state}" data-direction="${step.direction}" data-field-state="${field.status}">
+    <div class="scene-toolbar"><span class="scene-scope">${icon('lock')}${l('boundary')}</span><span>${t(scenario.scope)}</span></div>
+    ${networkScene(scenario, step, scenario.nodes.map(t), t(scenario.title), esc(field.label))}
     ${packetCallout(step, field)}
   </div>`;
 }
@@ -220,17 +203,24 @@ function sequenceDiagram(scenario, step, field) {
   </div>`;
 }
 
+function playerControls(scenario, step) {
+  const index = scenario.steps.indexOf(step);
+  return `<div class="player">
+    <select class="speed-control" data-speed aria-label="${l('speed')}" dir="ltr" ${focusKey('speed')}>
+      ${playbackRates.map((rate) => `<option value="${rate}" ${playback.rate === rate ? 'selected' : ''}>${rate}×</option>`).join('')}
+    </select>
+    <button class="square-button" type="button" data-control="prev" title="${l('prev')}" aria-label="${l('prev')}" aria-disabled="${index === 0}" ${focusKey('prev')}>${icon('chevron', 'directional previous')}</button>
+    <button class="play-button" type="button" data-control="play" ${focusKey('play')}>${icon(playing() ? 'pause' : 'play')}${playing() ? l('pause') : l('play')}</button>
+    <button class="square-button" type="button" data-control="next" title="${l('next')}" aria-label="${l('next')}" aria-disabled="${index === scenario.steps.length - 1}" ${focusKey('next')}>${icon('chevron', 'directional')}</button>
+    <button class="square-button" type="button" data-control="reset" title="${l('reset')}" aria-label="${l('reset')}" ${focusKey('reset')}>${icon('reset')}</button>
+  </div>`;
+}
+
 function messageFlow(scenario, step) {
   const index = scenario.steps.indexOf(step);
   return `<section class="timeline panel" aria-label="${l('guide')}">
     <div class="timeline-top">
       <div class="timeline-heading"><h2>${l('guide')}</h2><span class="sequence-count" dir="ltr">${number(index + 1)} / ${number(scenario.steps.length)}</span></div>
-      <div class="player">
-        <button class="square-button" type="button" data-control="prev" title="${l('prev')}" aria-label="${l('prev')}" aria-disabled="${index === 0}" ${focusKey('prev')}>${icon('chevron', 'directional previous')}</button>
-        <button class="play-button" type="button" data-control="play" ${focusKey('play')}>${icon(playing() ? 'pause' : 'play')}${playing() ? l('pause') : l('play')}</button>
-        <button class="square-button" type="button" data-control="next" title="${l('next')}" aria-label="${l('next')}" aria-disabled="${index === scenario.steps.length - 1}" ${focusKey('next')}>${icon('chevron', 'directional')}</button>
-        <button class="square-button" type="button" data-control="reset" title="${l('reset')}" aria-label="${l('reset')}" ${focusKey('reset')}>${icon('reset')}</button>
-      </div>
     </div>
     <ol class="steps">${scenario.steps.map((item, i) => `<li>
       <button type="button" class="step-button" data-phase="${item.id}" ${pressed(item === step)} ${focusKey(`phase-${item.id}`)}>
@@ -271,24 +261,26 @@ function mapPage() {
             <span class="scenario-name" dir="ltr">${item.label}</span><span class="scenario-subtitle">${t(item.subtitle)}</span>
           </a>`).join('')}
         </div>
-        <section class="simulation panel" aria-label="${t(scenario.title)}">
+        <section class="simulation panel" aria-label="${t(scenario.title)}" aria-description="${t(scenario.intro)}">
           <div class="simulation-heading">
             <div>
               <div class="protocol-label"><bdi>${scenario.label}</bdi><span>${l('simulation')}</span></div>
               <h2>${t(scenario.title)}</h2>
             </div>
-            <div class="view-switch" role="group" aria-label="${l('visualization')}">
-              ${['network', 'sequence'].map((view) => `<button type="button" data-view="${view}" ${pressed(view === networkView)} ${focusKey(`view-${view}`)}>${l(view)}</button>`).join('')}
+            <div class="simulation-controls">
+              <div class="view-switch" role="group" aria-label="${l('visualization')}">
+                ${['network', 'sequence'].map((view) => `<button type="button" data-view="${view}" ${pressed(view === networkView)} ${focusKey(`view-${view}`)}>${l(view)}</button>`).join('')}
+              </div>
+              ${playerControls(scenario, step)}
             </div>
           </div>
           ${networkView === 'network' ? networkDiagram(scenario, step, field) : sequenceDiagram(scenario, step, field)}
-          <div class="sim-caption">${t(scenario.intro)}</div>
+          <div class="sim-caption"><strong>${t(step.title)}</strong> <span>${t(step.description)}</span></div>
         </section>
         ${messageFlow(scenario, step)}
         <div class="detail-grid">
           <section class="current-step panel">
-            <div class="inspection-heading"><div><p>${l('step')} ${scenario.steps.indexOf(step) + 1}</p><h2>${t(step.title)}</h2></div><span class="panel-icon">${icon('lock')}</span></div>
-            <p class="explain-step">${t(step.description)}</p>
+            <div class="inspection-heading"><h2>${l('protectionDetails')}</h2><span class="panel-icon">${icon('lock')}</span></div>
             <dl class="boundary-list">
               <div><dt>${l('boundary')}</dt><dd>${t(scenario.scope)}</dd></div>
               <div><dt>${l('readers')}</dt><dd>${t(scenario.readers)}</dd></div>
@@ -498,6 +490,18 @@ function render({ focus = true, top = false } = {}) {
   const views = { map: mapPage, lessons: coursePage, lesson: lessonPage, labs: labsPage, lab: labPage, simulator: simulatorPage };
   const content = views[route.page]?.() ?? `<div class="page-intro"><h1 tabindex="-1">${l('notFound')}</h1><p><a class="inline-link" href="#map">${l('map')}</a></p></div>`;
   app.innerHTML = `${header()}<main class="shell" id="main-content" tabindex="-1">${content}</main><footer class="footer">${l('footer')}</footer>`;
+  const diagram = app.querySelector('.diagram');
+  const paintScene = connectNetworkScene(diagram);
+  const phaseIndicator = app.querySelector('.step-button[aria-pressed="true"]');
+  const sequence = app.querySelector('.sequence-row[aria-pressed="true"]');
+  paintNetwork = (progress, reduced, state) => {
+    paintScene?.(progress, reduced);
+    if (diagram && diagram.dataset.motion !== state) diagram.dataset.motion = state;
+    const percentage = `${(reduced ? Number(progress >= 1) : progress) * 100}%`;
+    phaseIndicator?.style.setProperty('--phase-progress', percentage);
+    sequence?.style.setProperty('--phase-progress', percentage);
+  };
+  paintPlayback();
   for (const id of openTraces) {
     const trace = document.getElementById(id);
     if (trace) trace.open = true;
@@ -517,6 +521,8 @@ function render({ focus = true, top = false } = {}) {
 function navigate(url, { replace = false, keepPlaying = false } = {}) {
   const previous = route;
   if (!keepPlaying) stopPlayback();
+  playback.progress = 0;
+  playback.previousTime = null;
   if (location.hash !== url) {
     if (replace) history.replaceState(null, '', url);
     else history.pushState(null, '', url);
@@ -535,18 +541,57 @@ function historyChanged() {
 }
 
 function playing() {
-  return timer !== undefined;
+  return playback.frame !== null;
+}
+
+function paintPlayback() {
+  const { progress, auto } = playback;
+  const state = playing() ? (auto ? 'playing' : 'preview') : progress >= 1 ? 'arrived' : progress > 0 ? 'paused' : 'ready';
+  paintNetwork?.(progress, reducedMotion.matches, state);
 }
 
 function stopPlayback() {
-  clearInterval(timer);
-  timer = undefined;
+  if (playing()) cancelAnimationFrame(playback.frame);
+  playback.frame = null;
+  playback.auto = false;
+  playback.previousTime = null;
 }
 
-function showPhase(step, keepPlaying = false) {
+function tickPlayback(time) {
+  const elapsed = playback.previousTime === null ? 0 : Math.min(time - playback.previousTime, 80);
+  playback.previousTime = time;
+  playback.progress = Math.min(playback.progress + elapsed * playback.rate / stepDuration, 1);
+  paintPlayback();
+  if (playback.progress >= 1) {
+    const { scenario, step } = route;
+    const next = scenario.steps[scenario.steps.indexOf(step) + 1];
+    if (!playback.auto || !next) {
+      stopPlayback();
+      render();
+      return;
+    }
+    navigate(mapUrl(scenario, next, route.layer.id), { replace: true, keepPlaying: true });
+  }
+  playback.frame = requestAnimationFrame(tickPlayback);
+}
+
+function startPlayback(auto) {
+  if (playback.progress >= 1) playback.progress = 0;
+  playback.auto = auto;
+  playback.previousTime = null;
+  playback.frame = requestAnimationFrame(tickPlayback);
+  render();
+}
+
+function showPhase(step, animate = true) {
   if (!step) return;
   const { scenario, layer } = route;
-  navigate(mapUrl(scenario, step, layer.id), { replace: keepPlaying, keepPlaying });
+  navigate(mapUrl(scenario, step, layer.id));
+  if (!animate) return;
+  if (reducedMotion.matches) {
+    playback.progress = 1;
+    paintPlayback();
+  } else startPlayback(false);
 }
 
 function timelineControl(action) {
@@ -558,21 +603,12 @@ function timelineControl(action) {
       render();
       return;
     }
-    if (index === scenario.steps.length - 1) showPhase(scenario.steps[0]);
-    timer = setInterval(() => {
-      const current = route.scenario.steps.indexOf(route.step);
-      const next = route.scenario.steps[current + 1];
-      if (next) showPhase(next, true);
-      if (!next || next === route.scenario.steps.at(-1)) {
-        stopPlayback();
-        render();
-      }
-    }, 1700);
-    render();
+    if (index === scenario.steps.length - 1 && playback.progress >= 1) showPhase(scenario.steps[0], false);
+    startPlayback(true);
     return;
   }
   const next = { prev: index - 1, next: index + 1, reset: 0 }[action];
-  showPhase(scenario.steps[next]);
+  showPhase(scenario.steps[next], action !== 'reset');
 }
 
 const bitCount = Array.from({ length: 256 }, (_, byte) => byte.toString(2).replace(/0/g, '').length);
@@ -635,6 +671,10 @@ async function handleCrypto(action) {
 
 app.addEventListener('change', (event) => {
   const select = event.target;
+  if ('speed' in select.dataset) {
+    playback.rate = Number(select.value);
+    return;
+  }
   if (!('keyExample' in select.dataset)) return;
   const mode = keyMode();
   keyExamples[mode] = keyExample(mode, select.selectedIndex);
@@ -730,6 +770,7 @@ app.addEventListener('click', (event) => {
   if (data.crypto) void handleCrypto(data.crypto);
 });
 
+reducedMotion.addEventListener('change', paintPlayback);
 addEventListener('popstate', historyChanged);
 addEventListener('hashchange', historyChanged);
 route = getRoute();
