@@ -8,15 +8,28 @@ export async function sha256(message) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(message)));
 }
 
-export async function encrypt(message) {
-  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-  const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, encoder.encode(message)));
-  return { key, nonce, ciphertext };
+function gcm(nonce, additionalData) {
+  const parameters = { name: 'AES-GCM', iv: nonce };
+  if (additionalData !== undefined) parameters.additionalData = additionalData;
+  return parameters;
 }
 
-export async function decrypt({ key, nonce, ciphertext }) {
-  return decoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce }, key, ciphertext));
+export async function sealBytes(bytes, { nonce = crypto.getRandomValues(new Uint8Array(12)), additionalData, length = 256 } = {}) {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length }, false, ['encrypt', 'decrypt']);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(gcm(nonce, additionalData), key, bytes));
+  return { key, nonce, additionalData, ciphertext };
+}
+
+export async function openBytes({ key, nonce, additionalData, ciphertext }) {
+  return new Uint8Array(await crypto.subtle.decrypt(gcm(nonce, additionalData), key, ciphertext));
+}
+
+export function encrypt(message) {
+  return sealBytes(encoder.encode(message));
+}
+
+export async function decrypt(record) {
+  return decoder.decode(await openBytes(record));
 }
 
 export async function sign(message) {

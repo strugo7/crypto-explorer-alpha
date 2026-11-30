@@ -57,6 +57,9 @@ export const scenarios = [
         wire('Outer record type', '17', 'הכותרת החיצונית מסמנת רשומה מוצפנת.', 'The outer type marks a protected record.'),
         hidden('Encrypted handshake', '54 83 2b e0', 'התעודה, הוכחת ההחזקה והודעות הסיום נמצאות בתוך רשומות מוצפנות.', 'The certificate, proof of possession and Finished messages travel within encrypted records.'),
       ]),
+      step('prepare', b('בקשת HTTP גלויה בדפדפן', 'Plain HTTP request in the browser'), 'HTTP plaintext', b('היישום בונה את בקשת ה־HTTP. הנתיב והכותרות זמינים כבתים בדפדפן בשלב הזה, לפני ש־TLS אורז ומצפין אותם לשליחה.', 'The application builds the HTTP request. Its path and headers are readable as bytes in the browser before TLS wraps and encrypts them for transmission.'), 'endpoint', 'start', [
+        local('HTTP request', 'GET /records/42', 'בקשת היישום זמינה כטקסט גלוי אצל השולח.', 'The application request is plaintext at the sender.'),
+      ]),
       step('data', b('שליחת מידע מוצפן', 'Send encrypted data'), 'Application Data', b('הדפדפן מצפין ומאמת את בקשת ה־HTTP במפתח התעבורה. תג האימות מאפשר לשרת לזהות שינוי לפני השימוש בתוכן.', 'The browser uses its traffic key to encrypt and authenticate the HTTP request. The tag lets the server detect changes before using the content.'), 'protected', 'forward', [
         wire('Outer record type', '17', 'סוג הרשומה החיצוני נותר גלוי.', 'The outer record type remains visible.'),
         hidden('Encrypted content', 'a7 91 2d f8 39 c4', 'דגימת בתים המייצגת בקשת HTTP מוצפנת.', 'Sample bytes represent an encrypted HTTP request.'),
@@ -81,6 +84,9 @@ export const scenarios = [
       step('identity', b('הכנת מפתח', 'Establish a key'), 'Verified public key', b('מכשיר השולח בודק את הקשר בין המפתח הפומבי לזהות המקבל לפני גזירת מפתח לשיחה.', 'The sender checks the binding between the recipient identity and public key before deriving a conversation key.'), 'visible', 'backward', [
         wire('Public key', '04 83 fe 23', 'חלק מהמפתח הפומבי להמחשה.', 'An illustrative excerpt of public key bytes.'),
         local('Verified identity', 'recipient key', 'אימות הזהות תלוי בפרוטוקול ובשיטת אימות המפתחות.', 'Identity verification depends on the protocol and its key validation method.'),
+      ]),
+      step('compose', b('הודעה גלויה במכשיר', 'Plaintext on the sender device'), 'Message plaintext', b('המכשיר מכין את תוכן ההודעה כבתים. תוכן זה זמין לשולח לפני יצירת המעטפה שתישלח.', 'The device prepares the message as bytes. The sender can read it before creating the envelope that will be transmitted.'), 'endpoint', 'start', [
+        local('Message', 'Grade for record 42: 93', 'התוכן זמין אצל השולח לפני ההצפנה.', 'The content is readable at the sender before encryption.'),
       ]),
       step('encrypt', b('הצפנה במכשיר', 'Encrypt on device'), 'Encrypted message', b('ההודעה מוצפנת במכשיר השולח. השירות מקבל מעטפה עם תוכן מוצפן ונתונים הדרושים למסירה.', 'The sender encrypts on-device. The service receives an envelope with ciphertext and delivery information.'), 'protected', 'left', [
         wire('Routing ID', '2a 04', 'השרת משתמש במזהה כדי למסור את ההודעה.', 'The relay uses this identifier for delivery.'),

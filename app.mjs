@@ -1,5 +1,8 @@
 import { bilingual as b, fieldsForLayer, layers, scenarios } from './network.mjs';
 import { lessons, recaps } from './course.mjs';
+import { speakerLessons } from './speaker-notes.mjs';
+import { buildPacketTrace, packetStage, packetSteps } from './packet-bytes.mjs';
+import { renderPacketInspector, selectedPacketPart } from './packet-inspector.mjs';
 import { labs } from './labs.mjs';
 import { labels, guidedDemos } from './ui.mjs';
 import { connectNetworkScene, networkScene } from './network-scene.mjs';
@@ -20,6 +23,8 @@ let language = readLanguage();
 let route;
 let currentUrl = location.href;
 let activeField = 0;
+let packetOffset = null;
+const packetTraces = new Map();
 let networkView = 'network';
 let mobileMapOpen = false;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -181,7 +186,7 @@ function layerList(layer) {
 }
 
 function packetCallout(step, field) {
-  return `<div class="packet-callout"><span class="state-dot ${step.state}"></span><bdi>${step.packet}</bdi><span class="callout-status">${l(step.state)}</span><bdi class="callout-field">${field.label}</bdi></div>`;
+  return `<div class="packet-callout"><span class="state-dot ${step.state}"></span><bdi>${step.packet}</bdi><span class="callout-status">${l(step.state)}</span><bdi class="callout-field">${field.label}</bdi>${field.preview ? `<code class="callout-bytes" dir="ltr">${field.preview}</code>` : ''}</div>`;
 }
 
 function networkDiagram(scenario, step, field) {
@@ -245,10 +250,41 @@ function inspector(fields, layer) {
   </section>`;
 }
 
+function traceFor(scenario) {
+  if (packetTraces.has(scenario)) return packetTraces.get(scenario);
+  const trace = { status: secure() ? 'loading' : 'unavailable' };
+  packetTraces.set(scenario, trace);
+  if (trace.status === 'loading') {
+    void buildPacketTrace(scenario).then((frames) => {
+      trace.frames = frames;
+      trace.status = 'ready';
+    }, () => {
+      trace.status = 'failed';
+    }).finally(() => {
+      if (route.page === 'map' && route.scenario.id === scenario) render();
+    });
+  }
+  return trace;
+}
+
+function activePacketFrame() {
+  const stage = packetStage(route.scenario.id, route.step.id);
+  return packetTraces.get(route.scenario.id)?.frames?.[stage === 'relay' ? 'wire' : stage];
+}
+
 function mapPage() {
   const { scenario, layer, step } = route;
   const fields = fieldsForLayer(step, layer.id);
-  const field = fields[activeField];
+  const stage = packetStage(scenario.id, step.id);
+  const trace = traceFor(scenario.id);
+  const frame = activePacketFrame();
+  const showLayerFields = !stage || layer.id === 1 || layer.id === 4;
+  const part = frame && !showLayerFields ? selectedPacketPart(frame, packetOffset) : null;
+  const field = part ? {
+    label: part.name,
+    preview: hex(part.bytes.slice(0, 6)) + (part.bytes.length > 6 ? ' …' : ''),
+    status: { plain: 'endpoint', encrypted: 'protected' }[part.kind] ?? 'visible',
+  } : fields[activeField];
   return `<div class="page-intro">
       <h1 tabindex="-1">${l('intro')}</h1><p>${l('introDescription')}</p>
     </div>
@@ -275,9 +311,13 @@ function mapPage() {
             </div>
           </div>
           ${networkView === 'network' ? networkDiagram(scenario, step, field) : sequenceDiagram(scenario, step, field)}
-          <div class="sim-caption"><strong>${t(step.title)}</strong> <span>${t(step.description)}</span></div>
+          <div class="sim-caption">
+            <p><strong>${t(step.title)}</strong> ${t(step.description)}</p>
+            <button type="button" class="secondary-button" data-packet-jump ${focusKey('packet-jump')}>${icon('brackets')} ${l('inspectBytes')}</button>
+          </div>
         </section>
         ${messageFlow(scenario, step)}
+        ${renderPacketInspector(scenario.id, stage, trace, packetOffset, language, t, esc)}
         <div class="detail-grid">
           <section class="current-step panel">
             <div class="inspection-heading"><h2>${l('protectionDetails')}</h2><span class="panel-icon">${icon('lock')}</span></div>
@@ -288,7 +328,7 @@ function mapPage() {
             </dl>
             <a class="inline-link" href="${lessonUrl(scenario.lesson)}">${l('related')}</a>
           </section>
-          ${inspector(fields, layer)}
+          ${showLayerFields ? inspector(fields, layer) : ''}
         </div>
       </div>
     </div>`;
@@ -340,15 +380,21 @@ function sourceFor(lesson) {
 function lessonPage() {
   const { lesson } = route;
   const index = lessons.indexOf(lesson);
+  const speaker = speakerLessons[lesson.id];
   const scenario = findScenario(lesson.scenario);
   const related = labs.filter((lab) => lab.lessons.includes(lesson.id));
   return `<div class="reading">
     <a class="breadcrumb" href="#lessons">${icon('chevron', 'directional previous')}${l('allLessons')}</a>
     <div class="page-intro lesson-intro"><span class="protocol-label"><bdi>${lesson.term}</bdi></span>
-      <h1 tabindex="-1">${t(lesson.title)}</h1><p>${t(lesson.intro)}</p>
+      <h1 tabindex="-1">${t(lesson.title)}</h1><p>${t(speaker.intro)}</p>
     </div>
     <div class="objective"><strong>${l('objective')}</strong><p>${t(lesson.objective)}</p></div>
-    <div class="concepts">${lesson.facts.map((fact) => `<section class="panel concept"><h2>${t(fact.title)}</h2><p>${t(fact.text)}</p></section>`).join('')}</div>
+    <div class="concepts">
+      ${speaker.topics.map((topic) => `<section class="panel concept">
+        <h2>${t(topic.title)}</h2><p>${t(topic.text)}</p>
+        <p class="speaker-reference">${l('speakerNotes')} <bdi>${topic.notes}</bdi></p>
+      </section>`).join('')}
+    </div>
     ${demoBlock(lesson)}
     ${quizBlock(lesson.quiz, `lesson:${lesson.id}`, l('quiz'))}
     <div class="lesson-links"><a class="inline-link" href="${mapUrl(scenario, scenario.steps[0], lesson.layer)}">${l('seeLayer')}</a>
@@ -529,6 +575,7 @@ function navigate(url, { replace = false, keepPlaying = false } = {}) {
   }
   currentUrl = location.href;
   route = getRoute();
+  if (previous.scenario !== route.scenario || previous.step !== route.step) packetOffset = null;
   if (previous.scenario !== route.scenario || previous.step !== route.step || previous.layer !== route.layer) activeField = 0;
   const pageChange = previous.page !== route.page || previous.lesson !== route.lesson || previous.lab !== route.lab;
   if (pageChange) mobileMapOpen = false;
@@ -709,6 +756,25 @@ app.addEventListener('input', (event) => {
   }
 });
 
+function selectPacketByte(offset, focus = false) {
+  packetOffset = offset;
+  render();
+  if (focus) app.querySelector(`[data-packet-byte="${offset}"]`)?.focus({ preventScroll: true });
+}
+
+app.addEventListener('keydown', (event) => {
+  const cell = event.target.closest('[data-packet-byte]');
+  if (!cell) return;
+  const grid = cell.closest('[data-byte-grid]');
+  const columns = Number(getComputedStyle(grid).getPropertyValue('--byte-columns'));
+  const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns };
+  const limit = activePacketFrame().length - 1;
+  const offset = event.key === 'Home' ? 0 : event.key === 'End' ? limit : Number(cell.dataset.packetByte) + offsets[event.key];
+  if (!Number.isFinite(offset)) return;
+  event.preventDefault();
+  selectPacketByte(Math.max(0, Math.min(limit, offset)), true);
+});
+
 app.addEventListener('click', (event) => {
   const link = event.target.closest('a[href^="#"]');
   if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -746,6 +812,13 @@ app.addEventListener('click', (event) => {
     networkView = data.view;
     render();
   }
+  if ('packetJump' in data) {
+    const { scenario, step } = route;
+    if (!packetStage(scenario.id, step.id)) showPhase(scenario.steps.find((item) => item.id === packetSteps[scenario.id].before), false);
+    app.querySelector('#packet-inspector').focus();
+  }
+  if (data.packetByte !== undefined) selectPacketByte(Number(data.packetByte));
+  if (data.packetField !== undefined) selectPacketByte(Number(data.packetField));
   if (data.phase) showPhase(route.scenario.steps.find((step) => step.id === data.phase));
   if (data.control) timelineControl(data.control);
   if (data.field !== undefined) {

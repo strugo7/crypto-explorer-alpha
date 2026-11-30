@@ -34,6 +34,8 @@ export const labels = {
   protected: b('תוכן מוצפן', 'Encrypted content'),
   endpoint: b('זמין בקצה', 'Endpoint only'),
   inspector: b('בדיקת שדות', 'Field inspector'),
+  inspectBytes: b('בדיקת בתים', 'Inspect bytes'),
+  speakerNotes: b('הערות המרצה', 'Speaker notes'),
   sample: b('ערכים ובתים להמחשה', 'Illustrative values and bytes'),
   seeLayer: b('פתיחת מפת השכבות', 'Explore the OSI map'),
   related: b('להעמקה בשיעור', 'Open the related lesson'),

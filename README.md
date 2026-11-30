@@ -18,4 +18,4 @@ If you cloned the GitHub Pages repository, run the same command from its root an
 
 ## Learning materials
 
-The lessons and questions are adapted from the supplied course slides, summaries and practice labs. Network records and byte excerpts illustrate protocol structure. AES-GCM, SHA-256 and ECDSA demonstrations run locally in the browser through Web Crypto. The elementary Diffie–Hellman and RSA examples use small integers for learning. The Protocol Explorer reference was reviewed with REA in an isolated browser profile.
+The eleven lessons are adapted from the instructor’s speaker notes. Each topic names its source note numbers. Reviews and labs draw from the supplied summaries and practice materials. The packet inspector computes sample AES-GCM records locally and shows plaintext, transmitted headers and ciphertext, authentication tags, and the recovered bytes. The network itself is a simulation. AES-GCM, SHA-256 and ECDSA demonstrations run locally through Web Crypto. The elementary Diffie–Hellman and RSA examples use small integers for learning. The Protocol Explorer reference was reviewed with REA in an isolated browser profile.
